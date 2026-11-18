@@ -1,0 +1,13 @@
+[package]
+name = "x"
+publish = false
+
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+clap = { workspace = true }
+which = { workspace = true }
+
+[lints]
+workspace = true

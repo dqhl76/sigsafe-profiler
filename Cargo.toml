@@ -1,0 +1,32 @@
+[workspace]
+members = ["examples", "sigsafe-profiler", "tests-integration", "xtask"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+# Workspace dependencies
+sigsafe-profiler = { path = "sigsafe-profiler" }
+
+# Dependencies
+backtrace = { version = "0.3.73" }
+gimli = { version = "0.31", default-features = false, features = [
+  "read",
+  "std",
+] }
+libc = { version = "0.2.158" }
+
+# Development dependencies
+clap = { version = "4.6.7", features = ["derive"] }
+which = { version = "8.0.6" }
+
+[workspace.lints.rust]
+unknown_lints = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+missing_safety_doc = "deny"
+undocumented_unsafe_blocks = "deny"

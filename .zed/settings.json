@@ -1,0 +1,17 @@
+// Analyze this workspace as Linux code: the sampler under
+// sigsafe-profiler/src/linux/ and the examples are Linux-only, and are inactive
+// on a macOS host. Switch the target to "aarch64-unknown-linux-gnu" for the
+// aarch64 parts of sigsafe-profiler/src/linux/signal/arch.rs (needs
+// `rustup target add aarch64-unknown-linux-gnu`).
+{
+  "lsp": {
+    "rust-analyzer": {
+      "initialization_options": {
+        "checkOnSave": false,
+        "cargo": {
+          "target": "x86_64-unknown-linux-gnu"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,44 @@
+[package]
+# A placeholder src/main.rs from a dependency updater must not create the reserved binary name `examples`.
+autobins = false
+name = "examples"
+publish = false
+
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+backtrace = { workspace = true }
+libc = { workspace = true }
+sigsafe-profiler = { workspace = true }
+
+[[example]]
+name = "alt_stack_usage"
+path = "src/alt_stack_usage.rs"
+
+[[example]]
+name = "attribution"
+path = "src/attribution.rs"
+
+[[example]]
+name = "hostile_stacks"
+path = "src/hostile_stacks.rs"
+
+[[example]]
+name = "sampling_accuracy"
+path = "src/sampling_accuracy.rs"
+
+[[example]]
+name = "syscall_visibility"
+path = "src/syscall_visibility.rs"
+
+[[example]]
+name = "table_cost"
+path = "src/table_cost.rs"
+
+[[example]]
+name = "unwind_while_sampling"
+path = "src/unwind_while_sampling.rs"
+
+[lints]
+workspace = true

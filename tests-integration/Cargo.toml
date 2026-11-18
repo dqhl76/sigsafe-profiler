@@ -1,0 +1,19 @@
+[package]
+name = "tests-integration"
+publish = false
+
+edition.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+libc = { workspace = true }
+sigsafe-profiler = { workspace = true }
+
+[lib]
+bench = false
+doc = false
+doctest = false
+test = false
+
+[lints]
+workspace = true

@@ -291,29 +291,27 @@ fn convert<R: gimli::ReaderOffset>(row: &gimli::UnwindTableRow<R>) -> RuleFields
         }
         CfaRule::Expression(_) => return RuleFields::stop(),
     };
-    // gimli reports both "no rule" and an explicit DW_CFA_undefined as
-    // Undefined. With no rule, the return address on aarch64 is still in
-    // the link register; on x86_64 (which always describes where it is)
-    // and for an explicitly undefined one (the outermost frame) the walk
-    // must end, which the walker guarantees: it uses the link register for
-    // the innermost frame only.
+    // `None` means no rule: on aarch64 the return address is then still in
+    // the link register (the walker uses it for the innermost frame only); on
+    // x86_64 every row says where it is. An explicit `Undefined` marks the
+    // outermost frame, where the walk ends.
     let ra_offset = match row.register(signal::DWARF_RA) {
-        RegisterRule::Offset(offset) => match i16::try_from(offset) {
+        Some(RegisterRule::Offset(offset)) => match i16::try_from(offset) {
             Ok(offset) => offset,
             Err(_) => return RuleFields::stop(),
         },
-        RegisterRule::Undefined | RegisterRule::SameValue if signal::RA_MAY_BE_IN_LR => {
+        None | Some(RegisterRule::SameValue) if signal::RA_MAY_BE_IN_LR => {
             flags |= RA_IN_LR;
             0
         }
         _ => return RuleFields::stop(),
     };
     let fp_offset = match row.register(signal::DWARF_FP) {
-        RegisterRule::Undefined | RegisterRule::SameValue => {
+        None | Some(RegisterRule::Undefined | RegisterRule::SameValue) => {
             flags |= FP_UNCHANGED;
             0
         }
-        RegisterRule::Offset(offset) => match i16::try_from(offset) {
+        Some(RegisterRule::Offset(offset)) => match i16::try_from(offset) {
             Ok(offset) => offset,
             Err(_) => return RuleFields::stop(),
         },

@@ -2,7 +2,9 @@
 """Checks a release binary: nothing the signal handler can reach calls outside
 this crate, except atomics helpers and the user's tag callback.
 
-usage: check_handler_calls.py <binary>
+usage: check_handler_calls.py [binary ...]
+
+Without arguments, builds the release examples in EXAMPLES and checks them.
 
 Follows direct calls and tail calls from on_signal in `objdump -d -C` output.
 Fails on a call to any function outside the allow-list, or on any indirect
@@ -15,9 +17,15 @@ this check proves that no other reachable function calls a panic entry. On
 x86_64 that call goes through the GOT, so the slot is resolved through the
 dynamic relocations.
 """
+import json
+import pathlib
 import re
 import subprocess
 import sys
+
+# Release examples whose signal handler is checked when no binary is given.
+EXAMPLES = ("sampling_accuracy", "alt_stack_usage")
+WORKSPACE = pathlib.Path(__file__).resolve().parent.parent
 
 ALLOWED = (
     "sigsafe_profiler::linux::signal::",
@@ -73,13 +81,38 @@ def got_call_target(instruction, slots, addresses):
     return addresses.get(slots.get(int(slot.group(1), 16)))
 
 
-def main():
-    binary = sys.argv[1]
+def build_examples():
+    """Builds EXAMPLES in release and returns their executables."""
+    command = ["cargo", "build", "--release", "--package", "examples",
+               "--message-format=json-render-diagnostics"]
+    for example in EXAMPLES:
+        command += ["--example", example]
+    output = subprocess.run(
+        command, check=True, stdout=subprocess.PIPE, text=True, cwd=WORKSPACE
+    ).stdout
+    executables = []
+    for line in output.splitlines():
+        message = json.loads(line)
+        if (
+            message.get("reason") == "compiler-artifact"
+            and message["target"]["name"] in EXAMPLES
+            and message.get("executable")
+        ):
+            executables.append(message["executable"])
+    if len(executables) != len(EXAMPLES):
+        sys.exit(f"built {executables}, expected {EXAMPLES}")
+    return executables
+
+
+def check(binary):
+    """Prints what the handler in `binary` reaches; returns whether it passes."""
+    print(f"== {binary}")
     functions, addresses = disassemble(binary)
     slots = got_slots(binary)
     roots = [name for name in functions if name.endswith("handler::on_signal")]
     if not roots:
-        sys.exit("on_signal not found (binutils older than 2.36 cannot demangle Rust names)")
+        print("FAILED: on_signal not found (binutils older than 2.36 cannot demangle Rust names)")
+        return False
     seen, stack, indirect, errors = set(), list(roots), [], []
     while stack:
         name = stack.pop()
@@ -113,8 +146,17 @@ def main():
         print(f"  {name} ({len(functions.get(name, []))} instructions)")
     print(f"indirect calls: {indirect}")
     if errors:
-        sys.exit("\n".join(["FAILED:"] + errors))
+        print("\n".join(["FAILED:"] + errors))
+        return False
     print("ok")
+    return True
+
+
+def main():
+    binaries = sys.argv[1:] or build_examples()
+    results = [check(binary) for binary in binaries]
+    if not all(results):
+        sys.exit(1)
 
 
 main()

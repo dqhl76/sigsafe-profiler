@@ -11,22 +11,25 @@ argument.
 | [`tests-integration`](tests-integration) | Tests that use the public API |
 | [`examples`](examples) | Fault injection and measurement programs |
 | [`scripts`](scripts) | `check_handler_calls.py`, which checks what the signal handler calls in a release binary |
-| [`xtask`](xtask) | `cargo x`, the repository workflows |
 
 ## Development
 
-`cargo x` runs what CI runs:
+These are the commands CI runs. Clippy and rustdoc also run for each Linux
+target the host is not (`--target x86_64-unknown-linux-gnu`,
+`--target aarch64-unknown-linux-gnu`), since each compiles its own half of
+`signal/arch.rs`.
 
 ```sh
-cargo x lint          # clippy and rustdoc (host and both Linux targets), rustfmt, taplo, typos
-cargo x lint --fix
-cargo x test          # tests in release, plus the hostile_stacks example on Linux
-cargo x check-calls   # Linux: what the signal handler calls, from the disassembly
+cargo +nightly clippy --workspace --all-targets --all-features -- -D warnings
+cargo +nightly fmt --all -- --check
+taplo format --check
+typos
+RUSTDOCFLAGS="-D warnings" cargo doc --package sigsafe-profiler --all-features --no-deps
 ```
 
-`cargo x lint` needs a nightly toolchain with clippy and rustfmt, and the
-`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` targets for both
-nightly and stable. It installs `taplo` and `typos` if they are missing.
+Linting needs a nightly toolchain with clippy and rustfmt, the Linux targets
+for nightly and stable, and [`taplo`](https://taplo.tamasfe.dev) and
+[`typos`](https://github.com/crate-ci/typos).
 
 ## Tests
 
@@ -34,8 +37,9 @@ Tests and examples run on Linux; elsewhere only `tests-integration/tests/unsuppo
 runs.
 
 ```sh
-cargo x test
-cargo x check-calls
+cargo test --workspace --release   # release only: the handler's stack use depends on optimization
+cargo run --release --package examples --example hostile_stacks   # fault injection; asserts
+python3 scripts/check_handler_calls.py   # what the signal handler calls, from the disassembly
 cargo run --release --package examples --example sampling_accuracy -- 99 16 4
 cargo run --release --package examples --example syscall_visibility
 REGISTER_FRAMES=1 cargo run --release --package examples --example unwind_while_sampling -- 20 8

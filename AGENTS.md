@@ -2,11 +2,11 @@
 
 ## Workflows
 
-Use `cargo x` as the source of truth for repository workflows. Read `cargo x --help` and the relevant subcommand's `--help` before running build, test, lint, or formatting commands.
+There is no task runner: use the plain commands in the Development and Tests sections of `README.md`, which are what `.github/workflows/ci.yml` runs.
 
 ## Signal Handler Code
 
-Everything the signal handler can reach lives under `sigsafe-profiler/src/linux/signal/`, under the lints in `signal/mod.rs`. Code there takes no lock, allocates nothing, makes no system call, uses no thread-local storage, and calls nothing outside that directory. `cargo x check-calls` checks the last point on release binaries; run it on Linux after changing anything the handler reaches.
+Everything the signal handler can reach lives under `sigsafe-profiler/src/linux/signal/`, under the lints in `signal/mod.rs`. Code there takes no lock, allocates nothing, makes no system call, uses no thread-local storage, and calls nothing outside that directory. `python3 scripts/check_handler_calls.py` checks the last point on release binaries; run it on Linux after changing anything the handler reaches.
 
 ## Rust Style
 
@@ -25,7 +25,7 @@ Rust conventions follow [fast/rust-style](https://github.com/fast/rust-style); t
 
 ## Tests
 
-The sampler only runs on Linux (x86_64, aarch64). Run tests in release (`cargo x test` does), since the handler's stack use depends on optimization.
+The sampler only runs on Linux (x86_64, aarch64). Run tests in release (`cargo test --workspace --release`), since the handler's stack use depends on optimization.
 
 - Exercise observable contracts through public APIs and keep `#[cfg(test)]` unit tests next to the implementation strictly for private invariants that black-box tests cannot reach.
 - Every test must guard a realistic regression without mirroring literals, trivial control flow, static type guarantees, or non-contract `Debug` wording.

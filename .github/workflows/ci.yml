@@ -57,8 +57,28 @@ jobs:
         with:
           tool: taplo-cli,typos-cli
 
-      - name: Lint workspace
-        run: cargo x lint
+      # Each target compiles its own half of signal/arch.rs: the host is
+      # x86_64 Linux, so aarch64 Linux is checked as a cross target.
+      - name: Clippy
+        run: |
+          cargo +nightly clippy --workspace --all-targets --all-features -- -D warnings
+          cargo +nightly clippy --workspace --all-targets --all-features --target aarch64-unknown-linux-gnu -- -D warnings
+
+      - name: Rustfmt
+        run: cargo +nightly fmt --all -- --check
+
+      - name: Taplo
+        run: taplo format --check
+
+      - name: Typos
+        run: typos
+
+      - name: Rustdoc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo doc --package sigsafe-profiler --all-features --no-deps
+          cargo doc --package sigsafe-profiler --all-features --no-deps --target aarch64-unknown-linux-gnu
 
   test:
     name: Test (${{ matrix.os }})
@@ -84,8 +104,15 @@ jobs:
       - name: Restore Rust cache
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      # Release only: the handler is meant to run optimized; at opt-level 0
+      # it nearly fills the alternate stack space reserved for it.
       - name: Run tests
-        run: cargo x test
+        run: cargo test --workspace --release
+
+      # The only example that asserts; the others print measurements.
+      - name: Run fault injection example
+        if: runner.os == 'Linux'
+        run: cargo run --release --package examples --example hostile_stacks
 
   check-calls:
     name: Handler calls (${{ matrix.os }})
@@ -112,7 +139,7 @@ jobs:
       # Disassembles release binaries with objdump and readelf (binutils
       # 2.36 or newer, to demangle Rust names).
       - name: Check what the signal handler calls
-        run: cargo x check-calls
+        run: python3 scripts/check_handler_calls.py
 
   required:
     name: Required

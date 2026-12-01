@@ -1,5 +1,5 @@
 [workspace]
-members = ["examples", "sigsafe-profiler", "tests-integration", "xtask"]
+members = ["examples", "sigsafe-profiler", "tests-integration"]
 resolver = "2"
 
 [workspace.package]
@@ -17,10 +17,6 @@ gimli = { version = "0.31", default-features = false, features = [
   "std",
 ] }
 libc = { version = "0.2.158" }
-
-# Development dependencies
-clap = { version = "4.6.7", features = ["derive"] }
-which = { version = "8.0.6" }
 
 [workspace.lints.rust]
 unknown_lints = "deny"

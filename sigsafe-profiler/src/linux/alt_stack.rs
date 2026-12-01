@@ -25,7 +25,7 @@ fn signal_frame_bytes() -> usize {
 
 /// An alternate stack this crate allocated for the calling thread. Dropping
 /// it, on that thread, uninstalls and frees it.
-pub(crate) struct OwnAltStack {
+pub struct OwnAltStack {
     address: *mut libc::c_void,
     bytes: usize,
 }
@@ -71,7 +71,7 @@ impl Drop for OwnAltStack {
 /// as well, and the standard library's is often exactly the kernel's minimum,
 /// which leaves no room for a handler. Returns whether the thread can be
 /// sampled, and the stack allocated if any.
-pub(crate) fn ensure_alt_stack() -> (bool, Option<OwnAltStack>) {
+pub fn ensure_alt_stack() -> (bool, Option<OwnAltStack>) {
     // SAFETY: an all-zero stack_t is valid.
     let mut current: libc::stack_t = unsafe { std::mem::zeroed() };
     // SAFETY: querying with a null new stack only writes `current`.

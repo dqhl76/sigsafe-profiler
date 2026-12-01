@@ -13,12 +13,10 @@
 //!
 //! Each side writes only its own counter, and the two Release/Acquire pairs
 //! hand the entries over:
-//! - The producer fills an entry, then stores `head` with Release; the
-//!   consumer loads `head` with Acquire, so it sees every entry before `head`
-//!   completely written.
-//! - The consumer reads entries, then stores `tail` with Release; the
-//!   producer loads `tail` with Acquire, so it reuses a cell only after the
-//!   consumer is done with the entry in it.
+//! - The producer fills an entry, then stores `head` with Release; the consumer loads `head` with
+//!   Acquire, so it sees every entry before `head` completely written.
+//! - The consumer reads entries, then stores `tail` with Release; the producer loads `tail` with
+//!   Acquire, so it reuses a cell only after the consumer is done with the entry in it.
 
 use std::cell::UnsafeCell;
 use std::sync::atomic::AtomicU32;
@@ -28,16 +26,16 @@ use crate::MAX_FRAMES;
 
 /// Samples per thread between two drains. The collector drains every 10 ms,
 /// and a thread is sampled at most once per kernel tick (1 ms at HZ=1000).
-pub(crate) const CAPACITY: u32 = 32;
+pub const CAPACITY: u32 = 32;
 
 /// One sample: `frames[..len]`, innermost first, and its tag.
-pub(crate) struct Entry {
+pub struct Entry {
     pub tag: u64,
     pub len: u32,
     pub frames: [u64; MAX_FRAMES],
 }
 
-pub(crate) struct Ring {
+pub struct Ring {
     /// Next entry the producer writes.
     head: AtomicU32,
     /// Next entry the consumer reads.

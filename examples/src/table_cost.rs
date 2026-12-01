@@ -5,8 +5,6 @@
 //! Loads the given libraries first, so a large one can stand in for a large
 //! program.
 
-#![allow(clippy::undocumented_unsafe_blocks)]
-
 #[cfg(target_os = "linux")]
 mod linux_only {
     use std::ffi::CString;

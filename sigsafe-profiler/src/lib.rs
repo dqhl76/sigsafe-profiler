@@ -17,6 +17,8 @@ use std::fmt;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
+pub mod symbolize;
+
 #[cfg(all(
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
@@ -39,26 +41,23 @@ mod unsupported;
 )))]
 use unsupported as platform;
 
-pub mod symbolize;
-
 /// The deepest stack recorded; deeper stacks are cut at the outermost end.
 pub const MAX_FRAMES: usize = 128;
 
-/// What to sample.
-///
-/// `tag` decides per sample, from the value in the thread's tag cell (see
-/// [`register_current_thread_with_tag_cell`]; 0 without one): it returns the tag
-/// stored with the sample, or 0 to skip the sample. Without `tag`, every sample
-/// is kept with tag 0.
-///
-/// `tag` runs where nothing may wait: in the signal handler, which may have
-/// interrupted the thread while it holds any lock. It may only compute and read
-/// atomics. It must not take locks, allocate or make system
-/// calls. It is `extern "C"` so that no unwinding can cross into that code.
+/// Settings for a profiling run.
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
-    /// Samples per second of thread CPU time, per thread.
+    /// Samples per second of thread CPU time, per thread, clamped to `1..=10_000`.
     pub frequency: u32,
+    /// Decides per sample, from the value in the thread's tag cell (see
+    /// [`register_current_thread_with_tag_cell`]; 0 without one): it returns the
+    /// tag stored with the sample, or 0 to skip the sample. Without `tag`, every
+    /// sample is kept with tag 0.
+    ///
+    /// `tag` runs where nothing may wait: in the signal handler, which may have
+    /// interrupted the thread while it holds any lock. It may only compute and
+    /// read atomics. It must not take locks, allocate or make system calls. It
+    /// is `extern "C"` so that no unwinding can cross into that code.
     pub tag: Option<extern "C" fn(cell_value: u64) -> u64>,
 }
 
@@ -71,6 +70,7 @@ impl Default for Config {
     }
 }
 
+/// An error starting a profiler.
 #[derive(Debug)]
 pub enum Error {
     /// Not Linux on x86_64 or aarch64.
@@ -78,7 +78,12 @@ pub enum Error {
     /// Another profiler of this crate is running in the process.
     AlreadyRunning,
     /// A system call needed to start failed.
-    Os(&'static str, std::io::Error),
+    Os {
+        /// The call that failed, such as `sigaction`.
+        call: &'static str,
+        /// The error the call returned.
+        source: std::io::Error,
+    },
 }
 
 impl fmt::Display for Error {
@@ -86,23 +91,34 @@ impl fmt::Display for Error {
         match self {
             Error::Unsupported => write!(f, "profiling is not supported on this platform"),
             Error::AlreadyRunning => write!(f, "another profiler is running"),
-            Error::Os(what, e) => write!(f, "{what} failed: {e}"),
+            Error::Os { call, source } => write!(f, "{call} failed: {source}"),
         }
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Os { source, .. } => Some(source),
+            Error::Unsupported | Error::AlreadyRunning => None,
+        }
+    }
+}
 
 /// One distinct stack and how many times it was sampled.
 #[derive(Clone, Debug)]
 pub struct Sample {
+    /// The thread's name when it registered.
     pub thread_name: String,
+    /// The thread's kernel thread id.
     pub tid: i32,
+    /// The tag [`Config::tag`] returned, or 0 without one.
     pub tag: u64,
     /// Innermost first. Frame 0 is the interrupted instruction; the others are
     /// return addresses minus one, i.e. inside the call instruction, ready for
     /// symbolization.
     pub frames: Vec<usize>,
+    /// How many times this stack was sampled.
     pub count: u64,
 }
 
@@ -119,7 +135,7 @@ pub struct Stats {
     /// example on an alternate signal stack or a coroutine stack); only the
     /// interrupted instruction is recorded.
     pub foreign_stack: u64,
-    /// Samples cut at `MAX_FRAMES`.
+    /// Samples cut at [`MAX_FRAMES`].
     pub truncated: u64,
     /// Threads whose timer or alternate signal stack could not be set up, and
     /// so are not sampled.
@@ -132,11 +148,16 @@ pub struct Stats {
     pub unwind_table_build: Duration,
 }
 
+/// What a profiling run collected.
 #[derive(Clone, Debug)]
 pub struct Report {
+    /// Distinct stacks, in no particular order.
     pub samples: Vec<Sample>,
+    /// Counters over the run.
     pub stats: Stats,
+    /// The sampling frequency in effect, after clamping.
     pub frequency: u32,
+    /// How long the run has been sampling.
     pub duration: Duration,
 }
 
@@ -152,11 +173,11 @@ pub fn register_current_thread() {
     platform::register_current_thread(std::ptr::null());
 }
 
-/// Like [`register_current_thread`], and gives the thread a tag cell: an atomic
-/// the thread keeps up to date with what it is working on, whose value goes to
-/// [`Config::tag`]. The signal handler reads it through its address, without
-/// thread-local access. On a thread registered before, it only replaces the
-/// tag cell.
+/// Registers the calling thread like [`register_current_thread`], and gives it
+/// a tag cell: an atomic the thread keeps up to date with what it is working
+/// on, whose value goes to [`Config::tag`]. The signal handler reads it through
+/// its address, without thread-local access. On a thread registered before, it
+/// only replaces the tag cell.
 ///
 /// # Safety
 /// `tag_cell` must stay valid until the thread exits (a thread-local of the
@@ -172,7 +193,7 @@ pub fn measure_unwind_table() -> Option<(usize, usize, usize)> {
     platform::measure_table()
 }
 
-/// Whether this platform is supported.
+/// Returns whether this platform is supported.
 pub const fn is_supported() -> bool {
     platform::SUPPORTED
 }
@@ -184,13 +205,21 @@ pub struct Profiler {
 }
 
 impl Profiler {
+    /// Starts sampling every registered thread, and every thread that
+    /// registers while it runs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Unsupported`] on an unsupported platform,
+    /// [`Error::AlreadyRunning`] while another profiler runs, and [`Error::Os`]
+    /// when a system call needed to start fails.
     pub fn start(config: Config) -> Result<Profiler, Error> {
         Ok(Profiler {
             inner: Some(platform::Session::start(config)?),
         })
     }
 
-    /// What was collected so far; sampling continues.
+    /// Returns what was collected so far; sampling continues.
     pub fn report(&self) -> Report {
         self.inner
             .as_ref()
@@ -207,19 +236,19 @@ impl Profiler {
     }
 }
 
+impl Drop for Profiler {
+    fn drop(&mut self) {
+        if let Some(session) = self.inner.take() {
+            drop(session.stop());
+        }
+    }
+}
+
 fn empty_report() -> Report {
     Report {
         samples: Vec::new(),
         stats: Stats::default(),
         frequency: 0,
         duration: Duration::ZERO,
-    }
-}
-
-impl Drop for Profiler {
-    fn drop(&mut self) {
-        if let Some(session) = self.inner.take() {
-            drop(session.stop());
-        }
     }
 }

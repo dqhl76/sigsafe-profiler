@@ -26,14 +26,14 @@ use gimli::RegisterRule;
 use gimli::UnwindContext;
 use gimli::UnwindSection;
 
-use super::signal::arch;
-use super::signal::table::Module;
-use super::signal::table::Rule;
-use super::signal::table::Table;
-use super::signal::table::CFA_FROM_FP;
-use super::signal::table::FP_UNCHANGED;
-use super::signal::table::RA_IN_LR;
-use super::signal::table::STOP;
+use crate::linux::signal;
+use crate::linux::signal::Module;
+use crate::linux::signal::Rule;
+use crate::linux::signal::Table;
+use crate::linux::signal::CFA_FROM_FP;
+use crate::linux::signal::FP_UNCHANGED;
+use crate::linux::signal::RA_IN_LR;
+use crate::linux::signal::STOP;
 
 impl Table {
     /// Builds the table for the modules loaded now.
@@ -279,9 +279,9 @@ fn convert<R: gimli::ReaderOffset>(row: &gimli::UnwindTableRow<R>) -> RuleFields
     let mut flags = 0;
     let cfa_offset = match row.cfa() {
         CfaRule::RegisterAndOffset { register, offset } => {
-            if *register == arch::DWARF_FP {
+            if *register == signal::DWARF_FP {
                 flags |= CFA_FROM_FP;
-            } else if *register != arch::DWARF_SP {
+            } else if *register != signal::DWARF_SP {
                 return RuleFields::stop();
             }
             match i32::try_from(*offset) {
@@ -297,18 +297,18 @@ fn convert<R: gimli::ReaderOffset>(row: &gimli::UnwindTableRow<R>) -> RuleFields
     // and for an explicitly undefined one (the outermost frame) the walk
     // must end, which the walker guarantees: it uses the link register for
     // the innermost frame only.
-    let ra_offset = match row.register(arch::DWARF_RA) {
+    let ra_offset = match row.register(signal::DWARF_RA) {
         RegisterRule::Offset(offset) => match i16::try_from(offset) {
             Ok(offset) => offset,
             Err(_) => return RuleFields::stop(),
         },
-        RegisterRule::Undefined | RegisterRule::SameValue if arch::RA_MAY_BE_IN_LR => {
+        RegisterRule::Undefined | RegisterRule::SameValue if signal::RA_MAY_BE_IN_LR => {
             flags |= RA_IN_LR;
             0
         }
         _ => return RuleFields::stop(),
     };
-    let fp_offset = match row.register(arch::DWARF_FP) {
+    let fp_offset = match row.register(signal::DWARF_FP) {
         RegisterRule::Undefined | RegisterRule::SameValue => {
             flags |= FP_UNCHANGED;
             0

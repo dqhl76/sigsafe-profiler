@@ -1,7 +1,7 @@
 //! Registered threads.
 //!
 //! Everything here runs in normal context under the registry lock. What the
-//! signal handler reads of a registration is its slot ([`super::signal::slot`]).
+//! signal handler reads of a registration is its slot ([`SLOTS`]).
 
 use std::cell::RefCell;
 use std::sync::atomic::AtomicU64;
@@ -9,16 +9,16 @@ use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 
-use super::alt_stack::ensure_alt_stack;
-use super::alt_stack::OwnAltStack;
-use super::signal::ring::Ring;
-use super::signal::slot::MAX_THREADS;
-use super::signal::slot::SLOTS;
-use super::signal::SIGNAL;
-use super::timer::arm;
-use super::timer::disarm;
+use crate::linux::alt_stack::ensure_alt_stack;
+use crate::linux::alt_stack::OwnAltStack;
+use crate::linux::signal::Ring;
+use crate::linux::signal::MAX_THREADS;
+use crate::linux::signal::SIGNAL;
+use crate::linux::signal::SLOTS;
+use crate::linux::timer::arm;
+use crate::linux::timer::disarm;
 
-pub(crate) struct Thread {
+pub struct Thread {
     pub index: u32,
     pub tid: i32,
     pub name: String,
@@ -31,14 +31,14 @@ pub(crate) struct Thread {
 }
 
 /// A sample buffer of a thread that exited while a profiler ran.
-pub(crate) struct Retired {
+pub struct Retired {
     pub tid: i32,
     pub name: String,
     pub ring: Box<Ring>,
 }
 
 #[derive(Default)]
-pub(crate) struct Registry {
+pub struct Registry {
     pub threads: Vec<Thread>,
     free: Vec<u32>,
     next: u32,
@@ -62,7 +62,7 @@ static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
     timer_failures: 0,
 });
 
-pub(crate) fn lock() -> MutexGuard<'static, Registry> {
+pub fn lock() -> MutexGuard<'static, Registry> {
     REGISTRY.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -161,7 +161,7 @@ thread_local! {
 /// itself (its stack, CPU clock, tid, alternate stack), so no thread can be
 /// registered by another. Any failure leaves the thread unregistered, and so
 /// never sampled; it is not an error.
-pub(crate) fn register_current_thread(tag_cell: *const AtomicU64) {
+pub fn register_current_thread(tag_cell: *const AtomicU64) {
     // `try_with` fails once the thread's thread-locals are being destroyed:
     // a thread registering while it exits stays unregistered.
     let _ = REGISTRATION.try_with(|registration| {

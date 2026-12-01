@@ -27,31 +27,123 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
-use super::arch;
-use super::slot;
-use super::table::Table;
-use super::walk::Stack;
-use super::walk::{self};
+use crate::linux::signal::arch;
+use crate::linux::signal::slot;
+use crate::linux::signal::walk;
+use crate::linux::signal::walk::Stack;
+use crate::linux::signal::Table;
+use crate::linux::signal::SIGNAL;
+
+/// The type of `Config::tag`.
+pub type TagFn = extern "C" fn(u64) -> u64;
 
 /// Set while a profiler runs. Read after `IN_FLIGHT` is raised, so a stopping
 /// profiler that clears it and then waits for `IN_FLIGHT == 0` knows no
 /// handler still uses buffers or the table.
-pub(crate) static ACTIVE: AtomicBool = AtomicBool::new(false);
-/// The number of handlers running now, on any thread. `Session::shutdown`
-/// explains why it is raised before `ACTIVE` is read.
-pub(crate) static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
-/// The unwind table of the running profiler (kept alive by the session).
-pub(crate) static TABLE: AtomicPtr<Table> = AtomicPtr::new(std::ptr::null_mut());
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The number of handlers running now, on any thread. [`wait_idle`] explains
+/// why it is raised before `ACTIVE` is read.
+static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+/// The unwind table of the running profiler.
+static TABLE: AtomicPtr<Table> = AtomicPtr::new(std::ptr::null_mut());
 /// `Config::tag` as an address, or 0.
-pub(crate) static TAG: AtomicUsize = AtomicUsize::new(0);
+static TAG: AtomicUsize = AtomicUsize::new(0);
 
-pub(crate) static SAMPLES: AtomicU64 = AtomicU64::new(0);
-pub(crate) static SKIPPED: AtomicU64 = AtomicU64::new(0);
-pub(crate) static DROPPED: AtomicU64 = AtomicU64::new(0);
-pub(crate) static FOREIGN_STACK: AtomicU64 = AtomicU64::new(0);
-pub(crate) static TRUNCATED: AtomicU64 = AtomicU64::new(0);
+static SAMPLES: AtomicU64 = AtomicU64::new(0);
+static SKIPPED: AtomicU64 = AtomicU64::new(0);
+static DROPPED: AtomicU64 = AtomicU64::new(0);
+static FOREIGN_STACK: AtomicU64 = AtomicU64::new(0);
+static TRUNCATED: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) extern "C" fn on_signal(
+/// What the handlers counted since the last [`activate`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Counters {
+    pub samples: u64,
+    pub skipped: u64,
+    pub dropped: u64,
+    pub foreign_stack: u64,
+    pub truncated: u64,
+}
+
+/// Installs the handler for [`SIGNAL`]. Normal context.
+///
+/// The handler stays installed for good: a signal still pending from a
+/// deleted timer then returns at once instead of terminating the process.
+pub fn install() -> std::io::Result<()> {
+    // SAFETY: installs `on_signal` with a valid sigaction.
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = on_signal as *const () as usize;
+        // SA_ONSTACK: a signal must be deliverable even when the thread is
+        // about to run out of stack, so the handler runs on the alternate
+        // stack that registration guarantees.
+        action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART | libc::SA_ONSTACK;
+        libc::sigemptyset(&mut action.sa_mask);
+        libc::sigaddset(&mut action.sa_mask, SIGNAL);
+        if libc::sigaction(SIGNAL, &action, std::ptr::null_mut()) != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+/// Zeroes the counters, publishes `table` and `tag`, and lets handlers sample.
+/// Normal context.
+///
+/// # Safety
+/// `table` stays valid until [`wait_idle`] returns.
+pub unsafe fn activate(table: *const Table, tag: Option<TagFn>) {
+    for counter in [&SAMPLES, &SKIPPED, &DROPPED, &FOREIGN_STACK, &TRUNCATED] {
+        counter.store(0, Ordering::Relaxed);
+    }
+    // Published before `ACTIVE` is set: a handler that sees `ACTIVE` set
+    // (its SeqCst load acquires the SeqCst store) also sees these.
+    TABLE.store(table.cast_mut(), Ordering::Release);
+    TAG.store(
+        tag.map_or(0, |f| f as *const () as usize),
+        Ordering::Release,
+    );
+    ACTIVE.store(true, Ordering::SeqCst);
+}
+
+/// Makes every handler that starts from now on return at once. Normal
+/// context. Stop the signals next (delete the timers), then call
+/// [`wait_idle`].
+pub fn deactivate() {
+    ACTIVE.store(false, Ordering::SeqCst);
+}
+
+/// Waits until no handler runs, then unpublishes the table and the tag; after
+/// it returns no handler touches the table or any buffer. Normal context,
+/// after [`deactivate`].
+///
+/// A handler raises `IN_FLIGHT`, then reads `ACTIVE`; [`deactivate`] clears
+/// `ACTIVE`, then this reads `IN_FLIGHT`. All four accesses are `SeqCst`, so
+/// they fall into one order that both threads agree on. In it, either the
+/// handler's read comes after the clear (the handler does nothing), or its
+/// raise comes before the read below (the loop waits until it lowers
+/// `IN_FLIGHT` again). With weaker orderings each side could miss the
+/// other's store. A signal still pending finds `ACTIVE` cleared.
+pub fn wait_idle() {
+    while IN_FLIGHT.load(Ordering::SeqCst) != 0 {
+        std::thread::yield_now();
+    }
+    TAG.store(0, Ordering::Release);
+    TABLE.store(std::ptr::null_mut(), Ordering::Release);
+}
+
+/// Returns the counters of the current or last run.
+pub fn counters() -> Counters {
+    Counters {
+        samples: SAMPLES.load(Ordering::Relaxed),
+        skipped: SKIPPED.load(Ordering::Relaxed),
+        dropped: DROPPED.load(Ordering::Relaxed),
+        foreign_stack: FOREIGN_STACK.load(Ordering::Relaxed),
+        truncated: TRUNCATED.load(Ordering::Relaxed),
+    }
+}
+
+extern "C" fn on_signal(
     _signal: libc::c_int,
     info: *mut libc::siginfo_t,
     ucontext: *mut libc::c_void,
@@ -91,9 +183,8 @@ unsafe fn sample(info: *const libc::siginfo_t, ucontext: *const libc::c_void) {
     let tag = match TAG.load(Ordering::Acquire) {
         0 => 0,
         address => {
-            // SAFETY: stored from an `extern "C" fn(u64) -> u64` by `Session::start`.
-            let tag: extern "C" fn(u64) -> u64 =
-                unsafe { std::mem::transmute::<usize, extern "C" fn(u64) -> u64>(address) };
+            // SAFETY: stored from a `TagFn` by `activate`.
+            let tag = unsafe { std::mem::transmute::<usize, TagFn>(address) };
             // SAFETY: registered by this thread, valid until it exits.
             let cell = unsafe { slot.tag_cell.load(Ordering::Acquire).as_ref() };
             let value = cell.map_or(0, |cell| cell.load(Ordering::Relaxed));
@@ -114,7 +205,8 @@ unsafe fn sample(info: *const libc::siginfo_t, ucontext: *const libc::c_void) {
         lo: slot.stack_lo.load(Ordering::Acquire),
         hi: slot.stack_hi.load(Ordering::Acquire),
     };
-    // SAFETY: the session keeps the table alive while `ACTIVE` is set.
+    // SAFETY: `activate`'s caller keeps the table alive until `wait_idle`
+    // returns, which waits for this handler.
     let table = unsafe { TABLE.load(Ordering::Acquire).as_ref() };
     let mut result = walk::Walk::default();
     // SAFETY: `ring` is this thread's buffer (the timer signals only its own
@@ -137,11 +229,5 @@ unsafe fn sample(info: *const libc::siginfo_t, ucontext: *const libc::c_void) {
     }
     if result.truncated {
         TRUNCATED.fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-pub(crate) fn reset_stats() {
-    for counter in [&SAMPLES, &SKIPPED, &DROPPED, &FOREIGN_STACK, &TRUNCATED] {
-        counter.store(0, Ordering::Relaxed);
     }
 }

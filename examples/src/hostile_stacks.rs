@@ -4,14 +4,12 @@
 //!
 //! usage: hostile_stacks [loop_iterations]
 //!
-//! - `garbage-fp`: saves registers with an untracked push and puts a garbage
-//!   value in the frame pointer, so the unwind rule reads the wrong slots;
-//! - `pivot`: moves the stack pointer to a heap buffer (outside the thread's
-//!   stack), as coroutine or alternate stacks do;
+//! - `garbage-fp`: saves registers with an untracked push and puts a garbage value in the frame
+//!   pointer, so the unwind rule reads the wrong slots;
+//! - `pivot`: moves the stack pointer to a heap buffer (outside the thread's stack), as coroutine
+//!   or alternate stacks do;
 //! - `jit`: spins in generated code that no module covers;
 //! - `deep`: recursion deeper than `MAX_FRAMES`.
-
-#![allow(clippy::undocumented_unsafe_blocks)]
 
 #[cfg(target_os = "linux")]
 mod supported {

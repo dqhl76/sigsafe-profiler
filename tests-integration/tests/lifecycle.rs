@@ -11,9 +11,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::Barrier;
 use std::sync::Mutex;
 use std::time::Duration;
-use std::time::Instant;
 
 use sigsafe_profiler::register_current_thread;
 use sigsafe_profiler::Config;
@@ -31,11 +31,13 @@ thread_local! {
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let _ = ALLOCATIONS.try_with(|c| c.set(c.get() + 1));
-        System.alloc(layout)
+        // SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract.
+        unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         let _ = ALLOCATIONS.try_with(|c| c.set(c.get() + 1));
-        System.dealloc(ptr, layout)
+        // SAFETY: the caller upholds `GlobalAlloc::dealloc`'s contract.
+        unsafe { System.dealloc(ptr, layout) }
     }
 }
 
@@ -186,9 +188,7 @@ fn test_only_one_profiler_runs() {
 fn test_threads_come_and_go_while_sampling() {
     let _serial = serial();
     let profiler = Profiler::start(config(999)).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let mut spawned = 0;
-    while Instant::now() < deadline {
+    for _ in 0..40 {
         let batch: Vec<_> = (0..8)
             .map(|_| {
                 spawn_named("short", || {
@@ -197,7 +197,6 @@ fn test_threads_come_and_go_while_sampling() {
                 })
             })
             .collect();
-        spawned += batch.len();
         batch.into_iter().for_each(|h| h.join().unwrap());
     }
     let report = profiler.stop();
@@ -207,22 +206,35 @@ fn test_threads_come_and_go_while_sampling() {
         .filter(|s| s.thread_name == "short")
         .map(|s| s.count)
         .sum();
-    assert!(spawned > 100, "only {spawned} threads");
     // Samples of exited threads are kept.
     assert!(samples > 100, "only {samples} samples: {:?}", report.stats);
 }
 
+/// Profilers start and stop while the workers keep burning CPU. In each run,
+/// every worker burns 20 ms of CPU time after the run started (counted by the
+/// `cycle` it sees) before the main thread stops it.
 #[test]
 fn test_start_stop_cycles_with_running_threads() {
+    const WORKERS: usize = 4;
     let _serial = serial();
     let stop = Arc::new(AtomicBool::new(false));
-    let workers: Vec<_> = (0..4)
+    let cycle = Arc::new(AtomicU64::new(0));
+    let burned = Arc::new(Barrier::new(WORKERS + 1));
+    let workers: Vec<_> = (0..WORKERS)
         .map(|_| {
-            let stop = stop.clone();
+            let (stop, cycle, burned) = (stop.clone(), cycle.clone(), burned.clone());
             spawn_named("worker", move || {
                 register_current_thread();
-                while !stop.load(Ordering::Relaxed) {
-                    burn(Duration::from_millis(1));
+                let mut seen = 0;
+                while !stop.load(Ordering::Acquire) {
+                    let current = cycle.load(Ordering::Acquire);
+                    if current == seen {
+                        burn(Duration::from_millis(1));
+                    } else {
+                        seen = current;
+                        burn(Duration::from_millis(20));
+                        burned.wait();
+                    }
                 }
             })
         })
@@ -230,10 +242,11 @@ fn test_start_stop_cycles_with_running_threads() {
     let mut total = 0;
     for _ in 0..50 {
         let profiler = Profiler::start(config(999)).unwrap();
-        std::thread::sleep(Duration::from_millis(20));
+        cycle.fetch_add(1, Ordering::AcqRel);
+        burned.wait();
         total += profiler.stop().stats.samples;
     }
-    stop.store(true, Ordering::Relaxed);
+    stop.store(true, Ordering::Release);
     workers.into_iter().for_each(|h| h.join().unwrap());
     assert!(total > 100, "only {total} samples");
 }

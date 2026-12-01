@@ -4,20 +4,21 @@
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
+use std::sync::MutexGuard;
 use std::time::Duration;
 
-use super::registry::Registry;
-use super::signal::ring;
-use super::signal::slot::SLOTS;
+use crate::linux::registry::Registry;
+use crate::linux::signal::Entry;
+use crate::linux::signal::SLOTS;
 use crate::Sample;
 
 /// How often the collector drains the per-thread buffers.
-pub(crate) const DRAIN_INTERVAL: Duration = Duration::from_millis(10);
+pub const DRAIN_INTERVAL: Duration = Duration::from_millis(10);
 
 type Key = (String, i32, u64, Vec<usize>);
 
 #[derive(Default)]
-pub(crate) struct Aggregate {
+pub struct Aggregate {
     counts: HashMap<Key, u64>,
 }
 
@@ -43,13 +44,13 @@ impl Aggregate {
     }
 }
 
-fn add_entry(aggregate: &mut Aggregate, name: &str, tid: i32, entry: &ring::Entry) {
+fn add_entry(aggregate: &mut Aggregate, name: &str, tid: i32, entry: &Entry) {
     let len = (entry.len as usize).min(entry.frames.len());
     let frames = entry.frames[..len].iter().map(|a| *a as usize).collect();
     aggregate.add(name, tid, entry.tag, frames, 1);
 }
 
-pub(crate) fn drain(aggregate: &mut Aggregate, registry: &mut Registry) {
+pub fn drain(aggregate: &mut Aggregate, registry: &mut Registry) {
     for thread in &registry.threads {
         let ring = SLOTS[thread.index as usize].ring.load(Ordering::Acquire);
         if !ring.is_null() {
@@ -65,6 +66,6 @@ pub(crate) fn drain(aggregate: &mut Aggregate, registry: &mut Registry) {
     }
 }
 
-pub(crate) fn lock_aggregate(aggregate: &Mutex<Aggregate>) -> std::sync::MutexGuard<'_, Aggregate> {
+pub fn lock_aggregate(aggregate: &Mutex<Aggregate>) -> MutexGuard<'_, Aggregate> {
     aggregate.lock().unwrap_or_else(|e| e.into_inner())
 }

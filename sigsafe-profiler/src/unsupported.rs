@@ -6,15 +6,15 @@ use crate::Config;
 use crate::Error;
 use crate::Report;
 
-pub(crate) const SUPPORTED: bool = false;
+pub const SUPPORTED: bool = false;
 
-pub(crate) fn register_current_thread(_tag_cell: *const AtomicU64) {}
+pub fn register_current_thread(_tag_cell: *const AtomicU64) {}
 
-pub(crate) fn measure_table() -> Option<(usize, usize, usize)> {
+pub fn measure_table() -> Option<(usize, usize, usize)> {
     None
 }
 
-pub(crate) enum Session {}
+pub enum Session {}
 
 impl Session {
     pub fn start(_config: Config) -> Result<Session, Error> {

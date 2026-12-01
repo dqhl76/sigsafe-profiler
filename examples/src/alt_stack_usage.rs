@@ -10,9 +10,11 @@
 //!
 //! usage: alt_stack_usage
 
-#![allow(clippy::undocumented_unsafe_blocks)]
-
 #[cfg(target_os = "linux")]
+#[expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "a measurement program; its unsafe calls are plain libc calls"
+)]
 mod linux_only {
     use std::io::Read;
     use std::time::Duration;

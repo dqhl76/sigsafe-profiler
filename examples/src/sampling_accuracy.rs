@@ -6,9 +6,11 @@
 //! Prints the share of each phase's CPU time the profiler saw; both should be
 //! close to 100%.
 
-#![allow(clippy::undocumented_unsafe_blocks)]
-
 #[cfg(target_os = "linux")]
+#[expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "a measurement program; its unsafe calls are plain libc calls"
+)]
 mod supported {
     use std::sync::mpsc;
 

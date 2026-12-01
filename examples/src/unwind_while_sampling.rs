@@ -9,9 +9,11 @@
 //! libgcc as a JIT (e.g. wasmtime) does, which makes libgcc take its
 //! registered-object lock on every lookup.
 
-#![allow(clippy::undocumented_unsafe_blocks)]
-
 #[cfg(target_os = "linux")]
+#[expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "a measurement program; its unsafe calls are plain libc calls"
+)]
 mod supported {
     use std::sync::atomic::AtomicU64;
     use std::sync::atomic::Ordering;
@@ -51,12 +53,14 @@ mod supported {
             _size: libc::size_t,
             data: *mut libc::c_void,
         ) -> libc::c_int {
-            let info = &*info;
-            for i in 0..info.dlpi_phnum as usize {
-                let ph = &*info.dlpi_phdr.add(i);
-                if ph.p_type == libc::PT_GNU_EH_FRAME {
-                    *(data as *mut usize) = info.dlpi_addr as usize + ph.p_vaddr as usize;
-                    return 1;
+            unsafe {
+                let info = &*info;
+                for i in 0..info.dlpi_phnum as usize {
+                    let ph = &*info.dlpi_phdr.add(i);
+                    if ph.p_type == libc::PT_GNU_EH_FRAME {
+                        *(data as *mut usize) = info.dlpi_addr as usize + ph.p_vaddr as usize;
+                        return 1;
+                    }
                 }
             }
             0

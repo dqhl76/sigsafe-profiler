@@ -1,5 +1,5 @@
 //! Unwind rules per code address: the immutable table the signal handler looks
-//! addresses up in ([`Table::lookup`]). [`super::super::eh_frame`] builds it,
+//! addresses up in ([`Table::lookup`]). [`eh_frame`](crate::linux::eh_frame) builds it,
 //! in normal context, before profiling starts.
 //!
 //! Addresses are kept as 32-bit offsets from the start of the module's code,
@@ -17,18 +17,18 @@
 
 /// The CFA is the frame pointer plus `cfa_offset` (otherwise the stack
 /// pointer).
-pub(crate) const CFA_FROM_FP: u8 = 1;
+pub const CFA_FROM_FP: u8 = 1;
 /// The return address is in the link register (aarch64, innermost frame
 /// only).
-pub(crate) const RA_IN_LR: u8 = 2;
+pub const RA_IN_LR: u8 = 2;
 /// The caller's frame pointer equals the current one.
-pub(crate) const FP_UNCHANGED: u8 = 4;
+pub const FP_UNCHANGED: u8 = 4;
 /// No usable rule: the walk ends here.
-pub(crate) const STOP: u8 = 8;
+pub const STOP: u8 = 8;
 
 /// The unwind rule from `pc_offset` up to the next rule's offset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Rule {
+pub struct Rule {
     /// Offset from the module's `start`.
     pub pc_offset: u32,
     pub cfa_offset: i32,
@@ -64,7 +64,7 @@ impl Rule {
 }
 
 #[derive(Debug)]
-pub(crate) struct Module {
+pub struct Module {
     pub start: u64,
     pub end: u64,
     /// Sorted by `pc_offset`, no two equal offsets.
@@ -73,7 +73,7 @@ pub(crate) struct Module {
 
 /// Unwind rules of every module that was loaded when the table was built.
 #[derive(Debug, Default)]
-pub(crate) struct Table {
+pub struct Table {
     /// Sorted by `start`, not overlapping.
     pub modules: Box<[Module]>,
 }
@@ -108,7 +108,7 @@ impl Table {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 mod tests {
     use super::*;
 

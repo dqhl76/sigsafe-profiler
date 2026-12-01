@@ -9,11 +9,11 @@
 
 use std::sync::atomic::Ordering;
 
-use super::registry::Thread;
-use super::signal::ring::Ring;
-use super::signal::slot::encode;
-use super::signal::slot::SLOTS;
-use super::signal::SIGNAL;
+use crate::linux::registry::Thread;
+use crate::linux::signal::encode;
+use crate::linux::signal::Ring;
+use crate::linux::signal::SIGNAL;
+use crate::linux::signal::SLOTS;
 
 /// Spreads the first expiries of the threads' timers over one interval, by a
 /// hash of the thread id. Threads that use less than one interval of CPU time
@@ -34,7 +34,7 @@ fn timespec(ns: u64) -> libc::timespec {
 
 /// Gives `thread` a buffer and a running timer. Returns false if that is not
 /// possible (the thread is then not sampled).
-pub(crate) fn arm(thread: &mut Thread, interval_ns: u64) -> bool {
+pub fn arm(thread: &mut Thread, interval_ns: u64) -> bool {
     if !thread.can_be_sampled {
         return false;
     }
@@ -76,7 +76,7 @@ pub(crate) fn arm(thread: &mut Thread, interval_ns: u64) -> bool {
     true
 }
 
-pub(crate) fn disarm(thread: &mut Thread) {
+pub fn disarm(thread: &mut Thread) {
     if let Some(timer) = thread.timer.take() {
         // SAFETY: created by `arm` and not deleted yet.
         unsafe { libc::timer_delete(timer) };

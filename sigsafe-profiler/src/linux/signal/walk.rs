@@ -38,36 +38,32 @@
 //! symbolization see the caller.
 //!
 //! Safety argument:
-//! - Memory is read only from the interrupted thread's own stack, between the
-//!   stack pointer at the interruption and the top of the stack, 8 bytes at a
-//!   time and aligned. That range is mapped for as long as the thread runs
-//!   (the thread is stopped in the handler), so a read cannot fault. The walk
-//!   does not start at all when the stack pointer is outside the thread's
-//!   stack (alternate signal stack, coroutine stack, or a stack that
-//!   `stacker::maybe_grow`, behind `#[recursive]`, switched to when the
-//!   thread's own stack ran low): such a sample has the interrupted pc only.
-//! - Every step moves the stack pointer strictly towards the top of the stack
-//!   (the innermost frame may keep it), and the output has a fixed size, so
-//!   the walk ends.
-//! - Rules come from the immutable [`Table`]; nothing is allocated, locked or
-//!   called. Arithmetic is checked and indexing is bounds-checked without
-//!   panicking (enforced by the lints below).
-//! - A wrong rule or a corrupt stack yields wrong or missing frames, never an
-//!   invalid read: bounds are checked on the addresses actually read.
+//! - Memory is read only from the interrupted thread's own stack, between the stack pointer at the
+//!   interruption and the top of the stack, 8 bytes at a time and aligned. That range is mapped for
+//!   as long as the thread runs (the thread is stopped in the handler), so a read cannot fault. The
+//!   walk does not start at all when the stack pointer is outside the thread's stack (alternate
+//!   signal stack, coroutine stack, or a stack that `stacker::maybe_grow`, behind `#[recursive]`,
+//!   switched to when the thread's own stack ran low): such a sample has the interrupted pc only.
+//! - Every step moves the stack pointer strictly towards the top of the stack (the innermost frame
+//!   may keep it), and the output has a fixed size, so the walk ends.
+//! - Rules come from the immutable [`Table`]; nothing is allocated, locked or called. Arithmetic is
+//!   checked and indexing is bounds-checked without panicking (enforced by the lints below).
+//! - A wrong rule or a corrupt stack yields wrong or missing frames, never an invalid read: bounds
+//!   are checked on the addresses actually read.
 
-use super::arch::Regs;
-use super::arch::{self};
-use super::table::Table;
+use crate::linux::signal::arch;
+use crate::linux::signal::arch::Regs;
+use crate::linux::signal::Table;
 
 /// The interrupted thread's stack, `lo..hi`.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Stack {
+pub struct Stack {
     pub lo: u64,
     pub hi: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Walk {
+pub struct Walk {
     pub frames: usize,
     pub truncated: bool,
     pub foreign_stack: bool,
@@ -75,7 +71,7 @@ pub(crate) struct Walk {
 
 /// Writes the frames of the interrupted thread into `out`, innermost first:
 /// the interrupted instruction, then each return address minus one.
-pub(crate) fn walk(table: Option<&Table>, regs: Regs, stack: Stack, out: &mut [u64]) -> Walk {
+pub fn walk(table: Option<&Table>, regs: Regs, stack: Stack, out: &mut [u64]) -> Walk {
     let mut walk = Walk::default();
     if !push(out, &mut walk, regs.pc) {
         return walk;

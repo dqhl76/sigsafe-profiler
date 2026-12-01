@@ -8,12 +8,16 @@ use std::path::PathBuf;
 pub struct Symbol {
     /// The raw (mangled) name.
     pub name: Option<Vec<u8>>,
+    /// The function's start address.
     pub addr: Option<usize>,
+    /// The source file, or the library for an exported symbol.
     pub filename: Option<PathBuf>,
+    /// The source line.
     pub lineno: Option<u32>,
 }
 
-/// The functions at `addr`, an address from [`crate::Sample::frames`].
+/// Returns the functions at `addr`, an address from
+/// [`Sample::frames`][crate::Sample::frames].
 ///
 /// Uses the debug information and symbol tables `backtrace` reads; for an
 /// address it cannot name (code in a stripped shared library such as libc),
@@ -42,7 +46,8 @@ pub fn resolve(addr: usize) -> Vec<Symbol> {
     symbols
 }
 
-/// The demangled name of the innermost function at `addr`, or the address.
+/// Returns the demangled name of the innermost function at `addr`, or the
+/// address in hex.
 pub fn name(addr: usize) -> String {
     match resolve(addr).first().and_then(|s| s.name.clone()) {
         Some(raw) => {

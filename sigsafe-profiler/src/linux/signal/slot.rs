@@ -19,13 +19,13 @@ use std::sync::atomic::AtomicU32;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
-use super::ring::Ring;
+use crate::linux::signal::Ring;
 
 /// Threads that can be registered at the same time; more are not sampled.
-pub(crate) const MAX_THREADS: usize = 16384;
+pub const MAX_THREADS: usize = 16384;
 
 /// The part of a registration the signal handler reads.
-pub(crate) struct Slot {
+pub struct Slot {
     pub generation: AtomicU32,
     /// The thread's sample buffer while a profiler runs, otherwise null.
     pub ring: AtomicPtr<Ring>,
@@ -37,7 +37,10 @@ pub(crate) struct Slot {
     pub tag_cell: AtomicPtr<AtomicU64>,
 }
 
-#[allow(clippy::declare_interior_mutable_const)]
+#[expect(
+    clippy::declare_interior_mutable_const,
+    reason = "only the initializer of `SLOTS`, copied once per slot"
+)]
 const EMPTY_SLOT: Slot = Slot {
     generation: AtomicU32::new(0),
     ring: AtomicPtr::new(std::ptr::null_mut()),
@@ -46,7 +49,7 @@ const EMPTY_SLOT: Slot = Slot {
     tag_cell: AtomicPtr::new(std::ptr::null_mut()),
 };
 
-pub(crate) static SLOTS: [Slot; MAX_THREADS] = [EMPTY_SLOT; MAX_THREADS];
+pub static SLOTS: [Slot; MAX_THREADS] = [EMPTY_SLOT; MAX_THREADS];
 
 /// Marks values this crate puts into a timer's `sigev_value`.
 const MAGIC: u64 = 0x5afe;
@@ -61,12 +64,12 @@ const MAGIC: u64 = 0x5afe;
 ///
 /// Only 16 bits of the generation fit, so a stale signal is missed only if its
 /// slot was reused a multiple of 65536 times meanwhile.
-pub(crate) fn encode(index: u32, generation: u32) -> u64 {
+pub fn encode(index: u32, generation: u32) -> u64 {
     (MAGIC << 48) | (u64::from(generation & 0xffff) << 32) | u64::from(index)
 }
 
 /// The slot of a `sigev_value`, if it is one of ours. Signal-safe.
-pub(crate) fn decode(value: u64) -> Option<(&'static Slot, u32)> {
+pub fn decode(value: u64) -> Option<(&'static Slot, u32)> {
     if value >> 48 != MAGIC {
         return None;
     }

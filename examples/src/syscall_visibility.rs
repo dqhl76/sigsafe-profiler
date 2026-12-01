@@ -13,9 +13,11 @@
 //! share that reaches the thread entry (`thread_start` of std), i.e. stacks
 //! that are complete up to there.
 
-#![allow(clippy::undocumented_unsafe_blocks)]
-
 #[cfg(target_os = "linux")]
+#[expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "a measurement program; its unsafe calls are plain libc calls"
+)]
 mod supported {
     use std::io::Read;
     use std::sync::mpsc;

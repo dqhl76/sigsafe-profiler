@@ -1,12 +1,9 @@
 //! A profiling session.
 //!
-//! Start: build the unwind table, install the signal handler, set
-//! `ACTIVE`, give every registered thread a buffer and a timer, start the
-//! collector thread. Stop: clear `ACTIVE`, delete the timers, wait until no
+//! Start: build the unwind table, install the signal handler, activate it,
+//! give every registered thread a buffer and a timer, start the collector
+//! thread. Stop: deactivate the handler, delete the timers, wait until no
 //! handler runs, drain and free the buffers.
-//!
-//! The handler stays installed after a run: a signal still pending from a
-//! deleted timer then returns at once instead of terminating the process.
 
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
@@ -16,14 +13,13 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use std::time::Instant;
 
-use super::collector::drain;
-use super::collector::lock_aggregate;
-use super::collector::Aggregate;
-use super::collector::DRAIN_INTERVAL;
-use super::registry;
-use super::signal::handler;
-use super::signal::table::Table;
-use super::signal::SIGNAL;
+use crate::linux::collector::drain;
+use crate::linux::collector::lock_aggregate;
+use crate::linux::collector::Aggregate;
+use crate::linux::collector::DRAIN_INTERVAL;
+use crate::linux::registry;
+use crate::linux::signal;
+use crate::linux::signal::Table;
 use crate::Config;
 use crate::Error;
 use crate::Report;
@@ -31,8 +27,8 @@ use crate::Sample;
 use crate::Stats;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
-pub(crate) struct Session {
-    /// Read by the signal handlers through `handler::TABLE`; lives until no
+pub struct Session {
+    /// Read by the signal handlers (see [`signal::activate`]); lives until no
     /// handler can run, and is freed then: nothing stays in memory between
     /// profiling runs.
     table: Option<Box<Table>>,
@@ -46,24 +42,6 @@ pub(crate) struct Session {
     aggregate: Arc<Mutex<Aggregate>>,
 }
 
-fn install_handler() -> Result<(), Error> {
-    // SAFETY: installs `on_signal` with a valid sigaction.
-    unsafe {
-        let mut action: libc::sigaction = std::mem::zeroed();
-        action.sa_sigaction = handler::on_signal as *const () as usize;
-        // SA_ONSTACK: a signal must be deliverable even when the thread is
-        // about to run out of stack, so the handler runs on the alternate
-        // stack that registration guarantees.
-        action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART | libc::SA_ONSTACK;
-        libc::sigemptyset(&mut action.sa_mask);
-        libc::sigaddset(&mut action.sa_mask, SIGNAL);
-        if libc::sigaction(SIGNAL, &action, std::ptr::null_mut()) != 0 {
-            return Err(Error::Os("sigaction", std::io::Error::last_os_error()));
-        }
-    }
-    Ok(())
-}
-
 impl Session {
     pub fn start(config: Config) -> Result<Session, Error> {
         if RUNNING
@@ -75,19 +53,17 @@ impl Session {
         let build_started = Instant::now();
         let table = Box::new(Table::build());
         let unwind_table_build = build_started.elapsed();
-        if let Err(e) = install_handler() {
+        if let Err(source) = signal::install() {
             RUNNING.store(false, Ordering::Release);
-            return Err(e);
+            return Err(Error::Os {
+                call: "sigaction",
+                source,
+            });
         }
-        handler::reset_stats();
-        // Published before `ACTIVE` is set: a handler that sees `ACTIVE` set
-        // (its SeqCst load acquires the SeqCst store) also sees these.
-        handler::TABLE.store(&*table as *const Table as *mut Table, Ordering::Release);
-        handler::TAG.store(
-            config.tag.map_or(0, |f| f as *const () as usize),
-            Ordering::Release,
-        );
-        handler::ACTIVE.store(true, Ordering::SeqCst);
+        // SAFETY: the session owns `table` and frees it only after
+        // `signal::wait_idle` returns, in `stop`; on the error path below,
+        // `shutdown` waits before `table` is dropped.
+        unsafe { signal::activate(&*table, config.tag) };
 
         let frequency = config.frequency.clamp(1, 10_000);
         registry::lock().start(1_000_000_000 / u64::from(frequency));
@@ -105,7 +81,10 @@ impl Session {
                         drain(&mut lock_aggregate(&aggregate), &mut registry::lock());
                     }
                 })
-                .map_err(|e| Error::Os("spawn collector", e))
+                .map_err(|source| Error::Os {
+                    call: "spawn collector",
+                    source,
+                })
         };
         let collector = match collector {
             Ok(collector) => collector,
@@ -129,22 +108,13 @@ impl Session {
         })
     }
 
-    /// Ends sampling: after this returns, no handler touches any buffer.
-    ///
-    /// A handler raises `IN_FLIGHT`, then reads `ACTIVE`; this clears
-    /// `ACTIVE`, then reads `IN_FLIGHT`. All four accesses are `SeqCst`, so
-    /// they fall into one order that both threads agree on. In it, either the
-    /// handler's read comes after the clear (the handler does nothing), or its
-    /// raise comes before the read below (the loop waits until it lowers
-    /// `IN_FLIGHT` again). With weaker orderings each side could miss the
-    /// other's store. Deleting the timers stops new signals; one already
-    /// pending finds `ACTIVE` cleared.
+    /// Ends sampling: after this returns, no handler touches the table or any
+    /// buffer. Deleting the timers between the two steps stops new signals, so
+    /// the wait ends; one already pending finds the handler deactivated.
     fn shutdown() {
-        handler::ACTIVE.store(false, Ordering::SeqCst);
+        signal::deactivate();
         registry::lock().stop_timers();
-        while handler::IN_FLIGHT.load(Ordering::SeqCst) != 0 {
-            std::thread::yield_now();
-        }
+        signal::wait_idle();
     }
 
     /// The samples collected so far; sampling continues.
@@ -172,24 +142,22 @@ impl Session {
             (aggregate.samples(), registry.timer_failures)
         };
         let report = self.build_report(samples, timer_failures);
-        handler::TAG.store(0, Ordering::Release);
-        // No handler reads the table once `shutdown` has returned; a signal
-        // still pending finds ACTIVE cleared.
-        handler::TABLE.store(std::ptr::null_mut(), Ordering::Release);
+        // No handler reads the table once `shutdown` has returned.
         drop(self.table.take());
         RUNNING.store(false, Ordering::Release);
         report
     }
 
     fn build_report(&self, samples: Vec<Sample>, timer_failures: u64) -> Report {
+        let counters = signal::counters();
         Report {
             samples,
             stats: Stats {
-                samples: handler::SAMPLES.load(Ordering::Relaxed),
-                skipped: handler::SKIPPED.load(Ordering::Relaxed),
-                dropped: handler::DROPPED.load(Ordering::Relaxed),
-                foreign_stack: handler::FOREIGN_STACK.load(Ordering::Relaxed),
-                truncated: handler::TRUNCATED.load(Ordering::Relaxed),
+                samples: counters.samples,
+                skipped: counters.skipped,
+                dropped: counters.dropped,
+                foreign_stack: counters.foreign_stack,
+                truncated: counters.truncated,
                 timer_failures,
                 unwind_rules: self.unwind_rules,
                 unwind_table_bytes: self.unwind_table_bytes,
@@ -202,7 +170,7 @@ impl Session {
 }
 
 /// Builds and frees an unwind table; returns (modules, rules, bytes).
-pub(crate) fn measure_table() -> Option<(usize, usize, usize)> {
+pub fn measure_table() -> Option<(usize, usize, usize)> {
     let table = Table::build();
     Some((table.module_count(), table.rule_count(), table.size_bytes()))
 }
